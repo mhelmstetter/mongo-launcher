@@ -50,3 +50,5 @@ dist/
 
 # Original JAR backup
 bin/original-*.jar
+# Classes unpacked from dependency jars for inspection
+extracted/

@@ -64,6 +64,8 @@ public class ConfigManager {
         if (Files.exists(configFile)) {
             try {
                 config = objectMapper.readValue(configFile.toFile(), UserConfig.class);
+                // Migrate legacy credentials to profile system
+                config.migrateLegacyCredentials();
                 logger.debug("Loaded configuration from {}", configFile);
             } catch (IOException e) {
                 logger.warn("Failed to load config from {}: {}", configFile, e.getMessage());
@@ -140,5 +142,103 @@ public class ConfigManager {
     
     public Map<String, String> getAllCustomProperties() {
         return new HashMap<>(config.getCustomProperties());
+    }
+    
+    public String getApiPublicKey() {
+        return config.getApiPublicKey();
+    }
+    
+    public String getApiPrivateKey() {
+        return config.getApiPrivateKey();
+    }
+    
+    public void setApiCredentials(String publicKey, String privateKey) {
+        config.setApiPublicKey(publicKey);
+        config.setApiPrivateKey(privateKey);
+        saveConfig();
+    }
+    
+    public boolean isWaitForClusterReady() {
+        return config.isWaitForClusterReady();
+    }
+    
+    public void setWaitForClusterReady(boolean waitForReady) {
+        config.setWaitForClusterReady(waitForReady);
+        saveConfig();
+    }
+    
+    public int getClusterTimeoutSeconds() {
+        return config.getClusterTimeoutSeconds();
+    }
+    
+    public void setClusterTimeoutSeconds(int timeoutSeconds) {
+        config.setClusterTimeoutSeconds(timeoutSeconds);
+        saveConfig();
+    }
+    
+    // Atlas Profile Management Methods
+    
+    public AtlasProfile getAtlasProfile(String profileName) {
+        return config.getAtlasProfile(profileName);
+    }
+    
+    public AtlasProfile getDefaultAtlasProfile() {
+        return config.getDefaultAtlasProfileObject();
+    }
+    
+    public Map<String, AtlasProfile> getAllAtlasProfiles() {
+        return new HashMap<>(config.getAtlasProfiles());
+    }
+    
+    public void addAtlasProfile(AtlasProfile profile) {
+        config.addAtlasProfile(profile);
+        saveConfig();
+    }
+    
+    public void removeAtlasProfile(String profileName) {
+        config.removeAtlasProfile(profileName);
+        saveConfig();
+    }
+    
+    public void setDefaultAtlasProfile(String profileName) {
+        if (config.getAtlasProfile(profileName) != null) {
+            config.setDefaultAtlasProfile(profileName);
+            saveConfig();
+        } else {
+            throw new IllegalArgumentException("Profile '" + profileName + "' does not exist");
+        }
+    }
+    
+    public String getDefaultAtlasProfileName() {
+        return config.getDefaultAtlasProfile();
+    }
+    
+    public boolean hasAtlasProfiles() {
+        return !config.getAtlasProfiles().isEmpty();
+    }
+    
+    public void updateAtlasProfile(AtlasProfile updatedProfile) {
+        if (config.getAtlasProfile(updatedProfile.getName()) != null) {
+            config.getAtlasProfiles().put(updatedProfile.getName(), updatedProfile);
+            saveConfig();
+        } else {
+            throw new IllegalArgumentException("Profile '" + updatedProfile.getName() + "' does not exist");
+        }
+    }
+    
+    /**
+     * Creates or updates an Atlas profile with API credentials
+     */
+    public AtlasProfile createOrUpdateAtlasProfile(String profileName, String apiPublicKey, String apiPrivateKey) {
+        AtlasProfile profile = config.getAtlasProfile(profileName);
+        if (profile == null) {
+            profile = new AtlasProfile(profileName, apiPublicKey, apiPrivateKey);
+            addAtlasProfile(profile);
+        } else {
+            profile.setApiPublicKey(apiPublicKey);
+            profile.setApiPrivateKey(apiPrivateKey);
+            updateAtlasProfile(profile);
+        }
+        return profile;
     }
 }

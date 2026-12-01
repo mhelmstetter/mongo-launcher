@@ -8,6 +8,9 @@ public class AtlasClusterSpec extends ClusterSpec {
     private String cloudProvider;
     private boolean enableBackup;
     private ClusterTopology topology;
+    private String apiPublicKey;
+    private String apiPrivateKey;
+    private boolean waitForReady;
     
     public AtlasClusterSpec() {}
     
@@ -18,6 +21,7 @@ public class AtlasClusterSpec extends ClusterSpec {
         this.cloudProvider = "AWS";
         this.region = "US_EAST_1";
         this.enableBackup = true;
+        this.waitForReady = true;
     }
     
     @Override
@@ -71,6 +75,30 @@ public class AtlasClusterSpec extends ClusterSpec {
     
     public void setTopology(ClusterTopology topology) {
         this.topology = topology;
+    }
+    
+    public String getApiPublicKey() {
+        return apiPublicKey;
+    }
+    
+    public void setApiPublicKey(String apiPublicKey) {
+        this.apiPublicKey = apiPublicKey;
+    }
+    
+    public String getApiPrivateKey() {
+        return apiPrivateKey;
+    }
+    
+    public void setApiPrivateKey(String apiPrivateKey) {
+        this.apiPrivateKey = apiPrivateKey;
+    }
+    
+    public boolean isWaitForReady() {
+        return waitForReady;
+    }
+    
+    public void setWaitForReady(boolean waitForReady) {
+        this.waitForReady = waitForReady;
     }
     
     public enum ClusterTopology {

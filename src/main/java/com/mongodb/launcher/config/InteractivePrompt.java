@@ -1,13 +1,20 @@
 package com.mongodb.launcher.config;
 
+import com.mongodb.atlas.api.clients.AtlasApiBase;
+import com.mongodb.atlas.api.clients.AtlasClustersClient;
+import com.mongodb.launcher.config.AtlasProfile.AtlasProject;
 import com.mongodb.launcher.version.MongoVersion;
 import com.mongodb.launcher.version.MongoVersionManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.Console;
-import java.util.List;
-import java.util.Scanner;
+import java.util.*;
+import java.util.stream.Collectors;
 
 public class InteractivePrompt {
+    
+    private static final Logger logger = LoggerFactory.getLogger(InteractivePrompt.class);
     
     private final Scanner scanner;
     private final Console console;
@@ -177,6 +184,170 @@ public class InteractivePrompt {
         System.out.println();
         System.out.println("Let's set up your MongoDB cluster...");
         System.out.println();
+    }
+    
+    public String promptForApiPublicKey() {
+        return promptForInput("Atlas API Public Key", null);
+    }
+    
+    public String promptForApiPrivateKey() {
+        return promptForPassword("Atlas API Private Key");
+    }
+    
+    public String promptForCloudProvider() {
+        String[] providers = {"AWS", "GCP", "AZURE"};
+        return promptForChoice("Cloud Provider:", providers, "AWS");
+    }
+    
+    public String promptForRegion() {
+        String[] regions = {"US_EAST_1", "US_WEST_2", "EU_WEST_1", "AP_SOUTHEAST_1"};
+        return promptForChoice("Region:", regions, "US_EAST_1");
+    }
+    
+    public String promptForInstanceSize() {
+        String[] sizes = {"M0", "M2", "M5", "M10", "M20", "M30", "M40", "M50"};
+        return promptForChoice("Instance size:", sizes, "M10");
+    }
+    
+    public AtlasProfile promptForAtlasProfile() {
+        Map<String, AtlasProfile> profiles = configManager.getAllAtlasProfiles();
+        
+        if (profiles.isEmpty()) {
+            System.out.println("No Atlas profiles configured. Let's create one:");
+            return promptForNewAtlasProfile();
+        }
+        
+        if (profiles.size() == 1) {
+            AtlasProfile profile = profiles.values().iterator().next();
+            System.out.printf("Using Atlas profile: %s%n", profile.getName());
+            return profile;
+        }
+        
+        // Multiple profiles - let user choose
+        System.out.println("Multiple Atlas profiles available:");
+        String[] profileNames = profiles.keySet().toArray(new String[0]);
+        String defaultProfile = configManager.getDefaultAtlasProfileName();
+        
+        String selectedProfile = promptForChoice("Select Atlas profile:", profileNames, defaultProfile);
+        return profiles.get(selectedProfile);
+    }
+    
+    public AtlasProfile promptForNewAtlasProfile() {
+        String profileName = promptForInput("Profile name", "default");
+        String publicKey = promptForApiPublicKey();
+        String privateKey = promptForApiPrivateKey();
+        
+        if (publicKey == null || privateKey == null) {
+            throw new IllegalArgumentException("Atlas API credentials are required");
+        }
+        
+        AtlasProfile profile = configManager.createOrUpdateAtlasProfile(profileName, publicKey, privateKey);
+        System.out.printf("Created Atlas profile: %s%n", profileName);
+        
+        return profile;
+    }
+    
+    public AtlasProject promptForAtlasProject(AtlasProfile profile) {
+        if (!profile.hasValidCredentials()) {
+            throw new IllegalArgumentException("Profile '" + profile.getName() + "' does not have valid API credentials");
+        }
+        
+        try {
+            System.out.println("Fetching your Atlas projects...");
+            
+            AtlasApiBase apiBase = new AtlasApiBase(profile.getApiPublicKey(), profile.getApiPrivateKey());
+            AtlasClustersClient clustersClient = new AtlasClustersClient(apiBase);
+            
+            // Fetch all projects (pass empty set to get all)
+            Map<String, String> allProjects = clustersClient.getProjects(Set.of());
+            
+            if (allProjects.isEmpty()) {
+                System.out.println("No Atlas projects found. Please check your API credentials and permissions.");
+                throw new IllegalStateException("No Atlas projects available");
+            }
+            
+            // Combine recent projects with all available projects
+            List<AtlasProject> availableProjects = allProjects.entrySet().stream()
+                .map(entry -> new AtlasProject(entry.getValue(), entry.getKey()))
+                .sorted(Comparator.comparing(AtlasProject::getName))
+                .collect(Collectors.toList());
+            
+            // Show recent projects first if available
+            List<AtlasProject> recentProjects = profile.getRecentProjects();
+            if (!recentProjects.isEmpty()) {
+                System.out.println("Recent projects:");
+                for (int i = 0; i < Math.min(recentProjects.size(), 5); i++) {
+                    AtlasProject recent = recentProjects.get(i);
+                    // Verify project still exists in available projects
+                    if (availableProjects.stream().anyMatch(p -> p.getId().equals(recent.getId()))) {
+                        System.out.printf("  R%d) %s%n", i + 1, recent);
+                    }
+                }
+                System.out.println();
+            }
+            
+            // Show all available projects
+            System.out.println("All available projects:");
+            for (int i = 0; i < availableProjects.size(); i++) {
+                AtlasProject project = availableProjects.get(i);
+                System.out.printf("  %d) %s%n", i + 1, project);
+            }
+            System.out.println();
+            
+            // Get user selection
+            AtlasProject selectedProject = null;
+            while (selectedProject == null) {
+                String input = promptForInput("Select project (number or R# for recent)", "1");
+                
+                try {
+                    if (input.toLowerCase().startsWith("r")) {
+                        int recentIndex = Integer.parseInt(input.substring(1)) - 1;
+                        if (recentIndex >= 0 && recentIndex < recentProjects.size()) {
+                            AtlasProject candidate = recentProjects.get(recentIndex);
+                            // Verify project still exists
+                            if (availableProjects.stream().anyMatch(p -> p.getId().equals(candidate.getId()))) {
+                                selectedProject = candidate;
+                            } else {
+                                System.out.println("That recent project is no longer available. Please select from current projects.");
+                            }
+                        } else {
+                            System.out.println("Invalid recent project number.");
+                        }
+                    } else {
+                        int projectIndex = Integer.parseInt(input) - 1;
+                        if (projectIndex >= 0 && projectIndex < availableProjects.size()) {
+                            selectedProject = availableProjects.get(projectIndex);
+                        } else {
+                            System.out.println("Invalid project number.");
+                        }
+                    }
+                } catch (NumberFormatException e) {
+                    System.out.println("Please enter a valid number.");
+                }
+            }
+            
+            // Update profile with selected project
+            profile.addRecentProject(selectedProject.getId(), selectedProject.getName());
+            profile.setDefaultProjectId(selectedProject.getId());
+            profile.setDefaultProjectName(selectedProject.getName());
+            configManager.updateAtlasProfile(profile);
+            
+            System.out.printf("Selected project: %s%n", selectedProject);
+            return selectedProject;
+            
+        } catch (Exception e) {
+            logger.error("Failed to fetch Atlas projects: {}", e.getMessage());
+            System.err.println("Failed to fetch Atlas projects: " + e.getMessage());
+            
+            // Fallback to manual project ID entry
+            String projectId = promptForInput("Enter Atlas Project ID manually", profile.getDefaultProjectId());
+            if (projectId == null || projectId.trim().isEmpty()) {
+                throw new IllegalArgumentException("Atlas project ID is required");
+            }
+            
+            String projectName = promptForInput("Enter project name (optional)", "Manual Entry");
+            return new AtlasProject(projectId, projectName);
+        }
     }
     
     public void displaySummary(String clusterType, String name, String version, String topology) {
